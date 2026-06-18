@@ -1,17 +1,20 @@
 import { useState, useMemo, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useStore } from '@/store';
 import { StatusBadge } from '@/components/StatusBadge';
+import { Modal } from '@/components/Modal';
 import { ChevronLeft, ChevronRight, CalendarDays, User, Clock, GripVertical } from 'lucide-react';
-import { formatDate, formatDateTime, getEquipmentModelById } from '@/utils/helpers';
+import { formatDate, formatDateTime, formatCurrency, getEquipmentModelById } from '@/utils/helpers';
 
 export function Schedule() {
-  const { equipments, equipmentModels, orders, activateReservations, markOverdueOrders } = useStore();
+  const { equipments, equipmentModels, orders, bills, activateReservations, markOverdueOrders } = useStore();
 
   useEffect(() => {
     activateReservations();
     markOverdueOrders();
   }, []);
   const [selectedModel, setSelectedModel] = useState<string>('all');
+  const [selectedScheduleOrder, setSelectedScheduleOrder] = useState<string | null>(null);
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 1);
@@ -76,6 +79,63 @@ export function Schedule() {
     d.setDate(d.getDate() + days);
     setStartDate(d);
   };
+
+  const selectedOrder = selectedScheduleOrder
+    ? orders.find((o) => o.id === selectedScheduleOrder)
+    : null;
+
+  const selectedBill = selectedOrder
+    ? bills.find((b) => b.orderId === selectedOrder.id)
+    : null;
+
+  const selectedEquipment = selectedOrder
+    ? equipments.find((e) => e.id === selectedOrder.equipmentId)
+    : null;
+
+  const selectedModelObj = selectedOrder
+    ? getEquipmentModelById(equipmentModels, selectedOrder.equipmentModelId)
+    : null;
+
+  type AlertType = 'starting' | 'expiring' | 'overdue';
+
+  const alertOrders = useMemo(() => {
+    const now = new Date();
+    const result: { order: typeof orders[0]; alertType: AlertType; urgency: number }[] = [];
+
+    for (const o of orders) {
+      if (o.status === 'cancelled' || o.status === 'returned') continue;
+
+      if (o.status === 'reserved') {
+        const start = new Date(o.startTime);
+        const hoursUntilStart = (start.getTime() - now.getTime()) / (1000 * 60 * 60);
+        if (hoursUntilStart > 0 && hoursUntilStart <= 24) {
+          result.push({ order: o, alertType: 'starting', urgency: 2000 + hoursUntilStart });
+        }
+      }
+
+      if (o.status === 'active') {
+        const expected = new Date(o.expectedEnd);
+        const diffHours = (expected.getTime() - now.getTime()) / (1000 * 60 * 60);
+        if (diffHours <= 72) {
+          const isOverdue = diffHours < 0;
+          result.push({
+            order: o,
+            alertType: isOverdue ? 'overdue' : 'expiring',
+            urgency: isOverdue ? Math.abs(diffHours) : 1000 + diffHours,
+          });
+        }
+      }
+
+      if (o.status === 'overdue') {
+        const expected = new Date(o.expectedEnd);
+        const diffHours = (now.getTime() - expected.getTime()) / (1000 * 60 * 60);
+        result.push({ order: o, alertType: 'overdue', urgency: diffHours });
+      }
+    }
+
+    result.sort((a, b) => b.urgency - a.urgency);
+    return result;
+  }, [orders]);
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -226,6 +286,7 @@ export function Schedule() {
                               className={`absolute top-2 bottom-2 rounded-md border ${orderColors[order.status] || orderColors.active} overflow-hidden group cursor-pointer transition-all hover:z-10`}
                               style={pos}
                               title={`${order.tenantName} - ${formatDateTime(order.startTime)} ~ ${formatDateTime(order.expectedEnd)}`}
+                              onClick={() => setSelectedScheduleOrder(order.id)}
                             >
                               <div className="h-full px-2 py-1 flex items-center min-w-0">
                                 <User className="w-3 h-3 text-white/80 flex-shrink-0" />
@@ -247,12 +308,98 @@ export function Schedule() {
         </div>
       </div>
 
+      <Modal
+        open={!!selectedScheduleOrder}
+        onClose={() => setSelectedScheduleOrder(null)}
+        title="订单详情"
+        size="md"
+      >
+        {selectedOrder && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-xs text-slate-500 mb-1">订单号</p>
+                <p className="text-sm font-mono text-industrial-400">{selectedOrder.id}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500 mb-1">订单状态</p>
+                <StatusBadge status={selectedOrder.status} size="sm" />
+              </div>
+              <div>
+                <p className="text-xs text-slate-500 mb-1">租客姓名</p>
+                <p className="text-sm text-white">{selectedOrder.tenantName}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500 mb-1">联系电话</p>
+                <p className="text-sm text-slate-300">{selectedOrder.tenantPhone}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500 mb-1">开始时间</p>
+                <p className="text-sm text-slate-300">{formatDateTime(selectedOrder.startTime)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500 mb-1">预计结束</p>
+                <p className="text-sm text-slate-300">{formatDateTime(selectedOrder.expectedEnd)}</p>
+              </div>
+              {selectedOrder.actualEnd && (
+                <div>
+                  <p className="text-xs text-slate-500 mb-1">实际结束</p>
+                  <p className="text-sm text-slate-300">{formatDateTime(selectedOrder.actualEnd)}</p>
+                </div>
+              )}
+              <div>
+                <p className="text-xs text-slate-500 mb-1">设备名称</p>
+                <p className="text-sm text-white">{selectedEquipment?.name || '-'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500 mb-1">设备型号</p>
+                <p className="text-sm text-slate-300">{selectedModelObj?.name || '-'}</p>
+              </div>
+            </div>
+
+            {selectedBill && (
+              <div className="border-t border-slate-700 pt-4">
+                <p className="text-xs text-slate-500 mb-2">账单信息</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <p className="text-xs text-slate-500 mb-0.5">账单金额</p>
+                    <p className="text-sm font-medium text-white">{formatCurrency(selectedBill.totalAmount)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500 mb-0.5">支付状态</p>
+                    <StatusBadge status={selectedBill.paymentStatus} size="sm" />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="border-t border-slate-700 pt-4 flex items-center gap-4">
+              <Link
+                to="/rental/list"
+                className="btn-secondary text-sm"
+                onClick={() => setSelectedScheduleOrder(null)}
+              >
+                查看订单
+              </Link>
+              <Link
+                to="/schedule"
+                className="btn-secondary text-sm"
+                onClick={() => setSelectedScheduleOrder(null)}
+              >
+                查看排期
+              </Link>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <div className="card p-5">
-        <h3 className="text-lg font-display font-semibold text-white mb-4">即将到期（3天内）</h3>
+        <h3 className="text-lg font-display font-semibold text-white mb-4">临近提醒</h3>
         <div className="table-wrapper">
           <table className="table">
             <thead>
               <tr>
+                <th>类型</th>
                 <th>订单号</th>
                 <th>租客</th>
                 <th>设备</th>
@@ -263,24 +410,42 @@ export function Schedule() {
               </tr>
             </thead>
             <tbody>
-              {orders
-                .filter((o) => {
-                  if (o.status !== 'active' && o.status !== 'overdue') return false;
-                  const now = new Date();
-                  const expected = new Date(o.expectedEnd);
-                  const diffDays = (expected.getTime() - now.getTime()) / (1000 * 60 * 60 * 24);
-                  return diffDays <= 3;
-                })
-                .sort((a, b) => new Date(a.expectedEnd).getTime() - new Date(b.expectedEnd).getTime())
-                .map((order) => {
+              {alertOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="text-center text-slate-500 py-8">暂无临近提醒</td>
+                </tr>
+              ) : (
+                alertOrders.map(({ order, alertType }) => {
                   const eq = equipments.find((e) => e.id === order.equipmentId);
                   const now = new Date();
                   const expected = new Date(order.expectedEnd);
                   const diffMs = expected.getTime() - now.getTime();
                   const diffHours = Math.ceil(diffMs / (1000 * 60 * 60));
                   const overdue = diffMs < 0;
+
+                  const start = new Date(order.startTime);
+                  const hoursUntilStart = Math.ceil((start.getTime() - now.getTime()) / (1000 * 60 * 60));
+
+                  let typeLabel: string;
+                  let typeStyle: string;
+                  if (alertType === 'starting') {
+                    typeLabel = '即将开始';
+                    typeStyle = 'bg-sky-600/20 text-sky-300 border-sky-500/30';
+                  } else if (alertType === 'overdue') {
+                    typeLabel = '已逾期';
+                    typeStyle = 'bg-red-600/20 text-red-300 border-red-500/30';
+                  } else {
+                    typeLabel = '即将到期';
+                    typeStyle = 'bg-amber-600/20 text-amber-300 border-amber-500/30';
+                  }
+
                   return (
                     <tr key={order.id}>
+                      <td>
+                        <span className={`badge border px-2 py-0.5 text-xs ${typeStyle}`}>
+                          {typeLabel}
+                        </span>
+                      </td>
                       <td className="font-mono text-xs text-industrial-400">{order.id}</td>
                       <td>
                         <p className="text-white">{order.tenantName}</p>
@@ -295,16 +460,21 @@ export function Schedule() {
                       </td>
                       <td>
                         <div className="flex items-center gap-1">
-                          <Clock className={`w-3.5 h-3.5 ${overdue ? 'text-red-400' : 'text-amber-400'}`} />
-                          <span className={`text-sm font-medium ${overdue ? 'text-red-400' : 'text-amber-300'}`}>
-                            {overdue ? `逾期${Math.abs(diffHours)}小时` : `${diffHours}小时`}
+                          <Clock className={`w-3.5 h-3.5 ${alertType === 'overdue' ? 'text-red-400' : alertType === 'starting' ? 'text-sky-400' : 'text-amber-400'}`} />
+                          <span className={`text-sm font-medium ${alertType === 'overdue' ? 'text-red-400' : alertType === 'starting' ? 'text-sky-300' : 'text-amber-300'}`}>
+                            {alertType === 'starting'
+                              ? `${hoursUntilStart}小时后开始`
+                              : overdue
+                                ? `逾期${Math.abs(diffHours)}小时`
+                                : `${diffHours}小时`}
                           </span>
                         </div>
                       </td>
                       <td><StatusBadge status={order.status} /></td>
                     </tr>
                   );
-                })}
+                })
+              )}
             </tbody>
           </table>
         </div>

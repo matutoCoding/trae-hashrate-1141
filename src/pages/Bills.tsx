@@ -1,21 +1,123 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useStore } from '@/store';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Modal } from '@/components/Modal';
-import { Search, Eye, Receipt, User, Wrench, DollarSign, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Search, Eye, Receipt, User, Wrench, DollarSign, AlertTriangle, CheckCircle2, Calendar, Filter } from 'lucide-react';
 import { formatCurrency, formatDateTime } from '@/utils/helpers';
 import type { PaymentStatus } from '@/types';
+
+type FlowType = '租金' | '押金抵扣' | '补收' | '退款';
+
+interface FlowEntry {
+  id: string;
+  billId: string;
+  date: string;
+  tenantName: string;
+  type: FlowType;
+  amount: number;
+}
+
+const flowTypeStyles: Record<FlowType, string> = {
+  '租金': 'bg-emerald-600/20 text-emerald-300 border-emerald-500/30',
+  '押金抵扣': 'bg-sky-600/20 text-sky-300 border-sky-500/30',
+  '补收': 'bg-amber-600/20 text-amber-300 border-amber-500/30',
+  '退款': 'bg-red-600/20 text-red-300 border-red-500/30',
+};
 
 export function Bills() {
   const { bills, orders, equipments, equipmentModels, updateBillPayment, activateReservations, markOverdueOrders } = useStore();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedBill, setSelectedBill] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'bills' | 'flow'>('bills');
+
+  const [flowStartDate, setFlowStartDate] = useState('');
+  const [flowEndDate, setFlowEndDate] = useState('');
+  const [flowTenantSearch, setFlowTenantSearch] = useState('');
+  const [flowTypeFilter, setFlowTypeFilter] = useState<string>('all');
 
   useEffect(() => {
     activateReservations();
     markOverdueOrders();
   }, [activateReservations, markOverdueOrders]);
+
+  const flowEntries = useMemo<FlowEntry[]>(() => {
+    const entries: FlowEntry[] = [];
+    for (const bill of bills) {
+      const order = orders.find((o) => o.id === bill.orderId);
+      const tenantName = order?.tenantName || '';
+      const date = bill.paidAt || bill.createdAt;
+
+      const rentAmount = bill.baseRent + bill.overtimePenalty + bill.cleaningFee + bill.damageFee;
+      if (rentAmount > 0) {
+        entries.push({
+          id: `${bill.id}-rent`,
+          billId: bill.id,
+          date,
+          tenantName,
+          type: '租金',
+          amount: rentAmount,
+        });
+      }
+
+      if (bill.depositDeducted > 0) {
+        entries.push({
+          id: `${bill.id}-deduct`,
+          billId: bill.id,
+          date,
+          tenantName,
+          type: '押金抵扣',
+          amount: bill.depositDeducted,
+        });
+      }
+
+      if (bill.supplementAmount > 0) {
+        entries.push({
+          id: `${bill.id}-supplement`,
+          billId: bill.id,
+          date,
+          tenantName,
+          type: '补收',
+          amount: bill.supplementAmount,
+        });
+      }
+
+      if (bill.depositRefund > 0) {
+        entries.push({
+          id: `${bill.id}-refund`,
+          billId: bill.id,
+          date,
+          tenantName,
+          type: '退款',
+          amount: -bill.depositRefund,
+        });
+      }
+    }
+    return entries.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }, [bills, orders]);
+
+  const filteredFlowEntries = useMemo(() => {
+    return flowEntries.filter((e) => {
+      if (flowStartDate && new Date(e.date) < new Date(flowStartDate)) return false;
+      if (flowEndDate) {
+        const end = new Date(flowEndDate);
+        end.setHours(23, 59, 59, 999);
+        if (new Date(e.date) > end) return false;
+      }
+      if (flowTenantSearch && !e.tenantName.toLowerCase().includes(flowTenantSearch.toLowerCase())) return false;
+      if (flowTypeFilter !== 'all' && e.type !== flowTypeFilter) return false;
+      return true;
+    });
+  }, [flowEntries, flowStartDate, flowEndDate, flowTenantSearch, flowTypeFilter]);
+
+  const flowSummary = useMemo(() => {
+    const totalRent = filteredFlowEntries.filter((e) => e.type === '租金').reduce((s, e) => s + e.amount, 0);
+    const totalDeduct = filteredFlowEntries.filter((e) => e.type === '押金抵扣').reduce((s, e) => s + e.amount, 0);
+    const totalSupplement = filteredFlowEntries.filter((e) => e.type === '补收').reduce((s, e) => s + e.amount, 0);
+    const totalRefund = filteredFlowEntries.filter((e) => e.type === '退款').reduce((s, e) => s + e.amount, 0);
+    const netTotal = totalRent + totalDeduct + totalSupplement + totalRefund;
+    return { totalRent, totalDeduct, totalSupplement, totalRefund, netTotal };
+  }, [filteredFlowEntries]);
 
   const filteredBills = bills
     .filter((b) => {
@@ -46,118 +148,254 @@ export function Bills() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="card p-5">
-          <p className="text-sm text-slate-400">账单总数</p>
-          <p className="text-2xl font-bold text-white font-display mt-1">{bills.length}</p>
-        </div>
-        <div className="card p-5">
-          <p className="text-sm text-slate-400">已收款</p>
-          <p className="text-2xl font-bold text-emerald-400 font-display mt-1">{formatCurrency(totalRevenue)}</p>
-        </div>
-        <div className="card p-5">
-          <p className="text-sm text-slate-400">待收款</p>
-          <p className="text-2xl font-bold text-amber-400 font-display mt-1">{formatCurrency(pendingAmount)}</p>
-        </div>
+      <div className="flex gap-2 mb-4">
+        <button onClick={() => setActiveTab('bills')} className={activeTab === 'bills' ? 'btn-primary' : 'btn-ghost'}>
+          账单列表
+        </button>
+        <button onClick={() => setActiveTab('flow')} className={activeTab === 'flow' ? 'btn-primary' : 'btn-ghost'}>
+          收款流水
+        </button>
       </div>
 
-      <div className="card p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-            <input
-              type="text"
-              placeholder="搜索账单号、租客、设备..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 input"
-            />
+      {activeTab === 'bills' && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="card p-5">
+              <p className="text-sm text-slate-400">账单总数</p>
+              <p className="text-2xl font-bold text-white font-display mt-1">{bills.length}</p>
+            </div>
+            <div className="card p-5">
+              <p className="text-sm text-slate-400">已收款</p>
+              <p className="text-2xl font-bold text-emerald-400 font-display mt-1">{formatCurrency(totalRevenue)}</p>
+            </div>
+            <div className="card p-5">
+              <p className="text-sm text-slate-400">待收款</p>
+              <p className="text-2xl font-bold text-amber-400 font-display mt-1">{formatCurrency(pendingAmount)}</p>
+            </div>
           </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="input-sm w-full sm:w-auto"
-          >
-            <option value="all">全部状态</option>
-            <option value="unpaid">待支付</option>
-            <option value="paid">已支付</option>
-            <option value="refunded">已退款</option>
-          </select>
-        </div>
-      </div>
 
-      <div className="card">
-        <div className="table-wrapper">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>账单号</th>
-                <th>租客</th>
-                <th>设备</th>
-                <th>基础租金</th>
-                <th>其他费用</th>
-                <th>总额</th>
-                <th>状态</th>
-                <th>创建时间</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredBills.map((b) => {
-                const order = orders.find((o) => o.id === b.orderId);
-                const eq = order ? equipments.find((e) => e.id === order.equipmentId) : null;
-                const otherFee = b.overtimePenalty + b.cleaningFee + b.damageFee;
-                return (
-                  <tr key={b.id}>
-                    <td className="font-mono text-xs text-industrial-400">{b.id}</td>
-                    <td>
-                      <p className="text-white">{order?.tenantName}</p>
-                      <p className="text-xs text-slate-500">{order?.tenantPhone}</p>
-                    </td>
-                    <td className="text-slate-200">{eq?.name}</td>
-                    <td className="text-slate-300">{formatCurrency(b.baseRent)}</td>
-                    <td>
-                      {otherFee > 0 ? (
-                      <span className="text-amber-300">
-                        +{formatCurrency(otherFee)}
-                        {b.overtimePenalty > 0 && <span className="text-red-400"> (罚金)</span>}
-                      </span>
-                    ) : (
-                      <span className="text-slate-500">-</span>
-                    )}
-                    </td>
-                    <td className="text-white font-semibold">{formatCurrency(b.totalAmount)}</td>
-                    <td><StatusBadge status={b.paymentStatus} /></td>
-                    <td className="text-slate-400 text-sm">{formatDateTime(b.createdAt)}</td>
-                    <td>
-                      <div className="flex items-center gap-1">
-                        <button
-                          onClick={() => setSelectedBill(b.id)}
-                          className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                        {b.paymentStatus === 'unpaid' && (
-                          <button
-                            onClick={() => handleMarkPaid(b.id)}
-                            className="p-1.5 rounded-md text-emerald-400 hover:text-emerald-300 hover:bg-emerald-900/30 transition-colors"
-                            title="标记已支付"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </td>
+          <div className="card p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+                <input
+                  type="text"
+                  placeholder="搜索账单号、租客、设备..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="pl-9 input"
+                />
+              </div>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="input-sm w-full sm:w-auto"
+              >
+                <option value="all">全部状态</option>
+                <option value="unpaid">待支付</option>
+                <option value="paid">已支付</option>
+                <option value="refunded">已退款</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="table-wrapper">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>账单号</th>
+                    <th>租客</th>
+                    <th>设备</th>
+                    <th>基础租金</th>
+                    <th>其他费用</th>
+                    <th>总额</th>
+                    <th>状态</th>
+                    <th>创建时间</th>
+                    <th>操作</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        {filteredBills.length === 0 && (
-          <p className="text-center text-slate-500 py-12">暂无账单数据</p>
-        )}
-      </div>
+                </thead>
+                <tbody>
+                  {filteredBills.map((b) => {
+                    const order = orders.find((o) => o.id === b.orderId);
+                    const eq = order ? equipments.find((e) => e.id === order.equipmentId) : null;
+                    const otherFee = b.overtimePenalty + b.cleaningFee + b.damageFee;
+                    return (
+                      <tr key={b.id}>
+                        <td className="font-mono text-xs text-industrial-400">{b.id}</td>
+                        <td>
+                          <p className="text-white">{order?.tenantName}</p>
+                          <p className="text-xs text-slate-500">{order?.tenantPhone}</p>
+                        </td>
+                        <td className="text-slate-200">{eq?.name}</td>
+                        <td className="text-slate-300">{formatCurrency(b.baseRent)}</td>
+                        <td>
+                          {otherFee > 0 ? (
+                          <span className="text-amber-300">
+                            +{formatCurrency(otherFee)}
+                            {b.overtimePenalty > 0 && <span className="text-red-400"> (罚金)</span>}
+                          </span>
+                        ) : (
+                          <span className="text-slate-500">-</span>
+                        )}
+                        </td>
+                        <td className="text-white font-semibold">{formatCurrency(b.totalAmount)}</td>
+                        <td><StatusBadge status={b.paymentStatus} /></td>
+                        <td className="text-slate-400 text-sm">{formatDateTime(b.createdAt)}</td>
+                        <td>
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => setSelectedBill(b.id)}
+                              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                            {b.paymentStatus === 'unpaid' && (
+                              <button
+                                onClick={() => handleMarkPaid(b.id)}
+                                className="p-1.5 rounded-md text-emerald-400 hover:text-emerald-300 hover:bg-emerald-900/30 transition-colors"
+                                title="标记已支付"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {filteredBills.length === 0 && (
+              <p className="text-center text-slate-500 py-12">暂无账单数据</p>
+            )}
+          </div>
+        </>
+      )}
+
+      {activeTab === 'flow' && (
+        <>
+          <div className="card p-5">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-4">
+              <div className="flex items-end gap-2">
+                <div>
+                  <label className="text-xs text-slate-400 mb-1 flex items-center gap-1">
+                    <Calendar className="w-3 h-3" />
+                    开始日期
+                  </label>
+                  <input
+                    type="date"
+                    value={flowStartDate}
+                    onChange={(e) => setFlowStartDate(e.target.value)}
+                    className="input-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-400 mb-1 flex items-center gap-1">
+                    <Calendar className="w-3 h-3" />
+                    结束日期
+                  </label>
+                  <input
+                    type="date"
+                    value={flowEndDate}
+                    onChange={(e) => setFlowEndDate(e.target.value)}
+                    className="input-sm"
+                  />
+                </div>
+              </div>
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+                <input
+                  type="text"
+                  placeholder="搜索租客名称..."
+                  value={flowTenantSearch}
+                  onChange={(e) => setFlowTenantSearch(e.target.value)}
+                  className="pl-9 input"
+                />
+              </div>
+              <select
+                value={flowTypeFilter}
+                onChange={(e) => setFlowTypeFilter(e.target.value)}
+                className="input-sm w-full sm:w-auto"
+              >
+                <option value="all">全部类型</option>
+                <option value="租金">租金</option>
+                <option value="押金抵扣">押金抵扣</option>
+                <option value="补收">补收</option>
+                <option value="退款">退款</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="table-wrapper">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>日期</th>
+                    <th>账单号</th>
+                    <th>租客</th>
+                    <th>类型</th>
+                    <th>金额</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredFlowEntries.map((entry) => (
+                    <tr key={entry.id}>
+                      <td className="text-slate-400 text-sm">{formatDateTime(entry.date)}</td>
+                      <td className="font-mono text-xs text-industrial-400">{entry.billId}</td>
+                      <td className="text-white">{entry.tenantName}</td>
+                      <td>
+                        <span className={`badge border px-2 py-0.5 text-xs ${flowTypeStyles[entry.type]}`}>
+                          {entry.type}
+                        </span>
+                      </td>
+                      <td className={entry.amount < 0 ? 'text-red-400 font-semibold' : entry.type === '租金' ? 'text-emerald-400 font-semibold' : 'text-white font-semibold'}>
+                        {entry.amount < 0 ? '-' : ''}{formatCurrency(Math.abs(entry.amount))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {filteredFlowEntries.length === 0 && (
+              <p className="text-center text-slate-500 py-12">暂无流水数据</p>
+            )}
+          </div>
+
+          <div className="card p-5">
+            <h4 className="text-sm font-medium text-slate-300 mb-4 flex items-center gap-1.5">
+              <DollarSign className="w-4 h-4 text-industrial-400" />
+              流水汇总
+            </h4>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+              <div>
+                <p className="text-xs text-slate-400">租金收入</p>
+                <p className="text-lg font-bold text-emerald-400 font-display mt-1">{formatCurrency(flowSummary.totalRent)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">押金抵扣</p>
+                <p className="text-lg font-bold text-sky-400 font-display mt-1">{formatCurrency(flowSummary.totalDeduct)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">补收金额</p>
+                <p className="text-lg font-bold text-amber-400 font-display mt-1">{formatCurrency(flowSummary.totalSupplement)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">退款金额</p>
+                <p className="text-lg font-bold text-red-400 font-display mt-1">{formatCurrency(flowSummary.totalRefund)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">净收入</p>
+                <p className={`text-lg font-bold font-display mt-1 ${flowSummary.netTotal >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                  {formatCurrency(flowSummary.netTotal)}
+                </p>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
 
       <Modal
         open={!!selectedBill}

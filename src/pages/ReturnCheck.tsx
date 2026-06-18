@@ -65,6 +65,7 @@ export function ReturnCheck() {
     setDamageFee(0);
     setDamageRemark('');
     setActualEnd(toLocalInputValue(new Date()));
+    setReturnTimeError('');
   };
 
   const handleSubmit = () => {
@@ -82,6 +83,7 @@ export function ReturnCheck() {
     });
     setStep('search');
     setSelectedOrderId(null);
+    setReturnTimeError('');
   };
 
   return (
@@ -165,6 +167,7 @@ export function ReturnCheck() {
             onClick={() => {
               setStep('search');
               setSelectedOrderId(null);
+              setReturnTimeError('');
             }}
             className="btn-secondary"
           >
