@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useStore } from '@/store';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Modal } from '@/components/Modal';
-import { ChevronLeft, ChevronRight, CalendarDays, User, Clock, GripVertical } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CalendarDays, User, Clock, GripVertical, Search } from 'lucide-react';
 import { formatDate, formatDateTime, formatCurrency, getEquipmentModelById } from '@/utils/helpers';
 
 export function Schedule() {
@@ -14,6 +14,7 @@ export function Schedule() {
     markOverdueOrders();
   }, []);
   const [selectedModel, setSelectedModel] = useState<string>('all');
+  const [tenantFilter, setTenantFilter] = useState('');
   const [selectedScheduleOrder, setSelectedScheduleOrder] = useState<string | null>(null);
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
@@ -31,9 +32,21 @@ export function Schedule() {
   }, [startDate, daysToShow]);
 
   const filteredEquipments = useMemo(() => {
-    if (selectedModel === 'all') return equipments;
-    return equipments.filter((e) => e.modelId === selectedModel);
-  }, [equipments, selectedModel]);
+    let result = equipments;
+    if (selectedModel !== 'all') {
+      result = result.filter((e) => e.modelId === selectedModel);
+    }
+    if (tenantFilter.trim() !== '') {
+      const lower = tenantFilter.toLowerCase();
+      result = result.filter((eq) => {
+        const eqOrders = orders.filter(
+          (o) => o.equipmentId === eq.id && o.status !== 'cancelled'
+        );
+        return eqOrders.some((o) => o.tenantName.toLowerCase().includes(lower));
+      });
+    }
+    return result;
+  }, [equipments, selectedModel, tenantFilter, orders]);
 
   const getEquipmentOrders = (equipmentId: string) => {
     return orders.filter(
@@ -174,16 +187,39 @@ export function Schedule() {
 
           <div className="flex-1" />
 
-          <select
-            value={selectedModel}
-            onChange={(e) => setSelectedModel(e.target.value)}
-            className="input-sm w-full lg:w-64"
-          >
-            <option value="all">全部型号</option>
-            {equipmentModels.map((m) => (
-              <option key={m.id} value={m.id}>{m.name}</option>
-            ))}
-          </select>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+            <select
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value)}
+              className="input-sm w-full lg:w-64"
+            >
+              <option value="all">全部型号</option>
+              {equipmentModels.map((m) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+              <input
+                type="text"
+                placeholder="筛选租客姓名..."
+                value={tenantFilter}
+                onChange={(e) => setTenantFilter(e.target.value)}
+                className="pl-9 input-sm w-full lg:w-64"
+              />
+            </div>
+
+            <button
+              onClick={() => {
+                setSelectedModel('all');
+                setTenantFilter('');
+              }}
+              className="btn-secondary text-sm whitespace-nowrap"
+            >
+              重置筛选
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-4 text-xs">
@@ -440,7 +476,11 @@ export function Schedule() {
                   }
 
                   return (
-                    <tr key={order.id}>
+                    <tr
+                      key={order.id}
+                      className="cursor-pointer hover:bg-slate-800/60 transition-colors"
+                      onClick={() => setSelectedScheduleOrder(order.id)}
+                    >
                       <td>
                         <span className={`badge border px-2 py-0.5 text-xs ${typeStyle}`}>
                           {typeLabel}

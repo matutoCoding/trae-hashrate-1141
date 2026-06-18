@@ -7,6 +7,7 @@ import { NewRental } from '@/pages/NewRental';
 import { RentalList } from '@/pages/RentalList';
 import { Bills } from '@/pages/Bills';
 import { ReturnCheck } from '@/pages/ReturnCheck';
+import { Reconciliation } from '@/pages/Reconciliation';
 
 export default function App() {
   return (
@@ -20,6 +21,7 @@ export default function App() {
           <Route path="/rental/list" element={<RentalList />} />
           <Route path="/bills" element={<Bills />} />
           <Route path="/return" element={<ReturnCheck />} />
+          <Route path="/reconciliation" element={<Reconciliation />} />
         </Route>
       </Routes>
     </Router>

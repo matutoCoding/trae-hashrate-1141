@@ -29,6 +29,7 @@ const navItems = [
   { to: '/rental/new', label: '新建租赁', icon: FilePlus2 },
   { to: '/rental/list', label: '订单列表', icon: ClipboardList },
   { to: '/bills', label: '账单管理', icon: Receipt },
+  { to: '/reconciliation', label: '月度对账', icon: Receipt },
   { to: '/return', label: '归还检查', icon: PackageCheck },
 ];
 

@@ -15,9 +15,11 @@ import {
   TrendingUp,
   Eye,
   Calendar,
+  Calculator,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatCurrency, formatDateTime } from '@/utils/helpers';
+import { calculateBaseRent, calculateOvertimePenalty } from '@/utils/pricing';
 import { useEffect } from 'react';
 
 export function Dashboard() {
@@ -96,9 +98,32 @@ export function Dashboard() {
     const modelOrderIds = new Set(
       orders.filter((o) => o.equipmentModelId === model.id).map((o) => o.id)
     );
-    const projectedRevenue = bills
-      .filter((b) => b.paymentStatus === 'paid' && modelOrderIds.has(b.orderId))
+    const returnedOrderIds = new Set(
+      orders.filter((o) => o.equipmentModelId === model.id && o.status === 'returned').map((o) => o.id)
+    );
+    const pastActualRevenue = bills
+      .filter((b) => b.paymentStatus === 'paid' && modelOrderIds.has(b.orderId) && returnedOrderIds.has(b.orderId))
       .reduce((sum, b) => sum + b.baseRent + b.overtimePenalty, 0);
+
+    const inProgressOrders = orders.filter(
+      (o) => (o.status === 'active' || o.status === 'overdue') && o.equipmentModelId === model.id
+    );
+    const inProgressEstimate = inProgressOrders.reduce((sum, order) => {
+      const startTime = new Date(order.startTime);
+      const expectedEnd = new Date(order.expectedEnd);
+      const minEnd = new Date(startTime.getTime() + ms24h);
+      const effectiveEnd = now.getTime() < minEnd.getTime() ? minEnd : now;
+      const estBaseRent = calculateBaseRent(model, startTime, effectiveEnd);
+      const estOvertime = calculateOvertimePenalty(model, expectedEnd, effectiveEnd);
+      return sum + estBaseRent + estOvertime;
+    }, 0);
+
+    const reservedOrderList = orders.filter(
+      (o) => o.status === 'reserved' && o.equipmentModelId === model.id
+    );
+    const reservedEstimate = reservedOrderList.reduce((sum, order) => {
+      return sum + calculateBaseRent(model, order.startTime, order.expectedEnd);
+    }, 0);
 
     return {
       id: model.id,
@@ -109,9 +134,16 @@ export function Dashboard() {
       totalCount: modelTotal,
       utilRate: modelUtilRate,
       overdueCount: modelOverdueCount,
-      projectedRevenue,
+      pastActualRevenue,
+      inProgressEstimate,
+      reservedEstimate,
     };
   });
+
+  const totalReservedEstimate = opsModelCards.reduce((sum, c) => sum + c.reservedEstimate, 0);
+  const totalInProgressEstimate = opsModelCards.reduce((sum, c) => sum + c.inProgressEstimate, 0);
+  const totalPastActualRevenue = opsModelCards.reduce((sum, c) => sum + c.pastActualRevenue, 0);
+  const grandTotalEstimate = totalReservedEstimate + totalInProgressEstimate + totalPastActualRevenue;
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -334,6 +366,48 @@ export function Dashboard() {
           <h3 className="text-lg font-display font-semibold text-white">运营看板</h3>
         </div>
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <div className="p-4 rounded-xl bg-sky-900/15 border border-sky-700/30">
+            <div className="flex items-center gap-2 mb-2">
+              <div className="p-1.5 rounded-md bg-sky-600/20 text-sky-400">
+                <CalendarClock className="w-4 h-4" />
+              </div>
+              <span className="text-xs font-medium text-sky-300">全型号未来预约合计</span>
+            </div>
+            <p className="text-xl font-bold text-sky-300">{formatCurrency(totalReservedEstimate)}</p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-amber-900/15 border border-amber-700/30">
+            <div className="flex items-center gap-2 mb-2">
+              <div className="p-1.5 rounded-md bg-amber-600/20 text-amber-400">
+                <Clock className="w-4 h-4" />
+              </div>
+              <span className="text-xs font-medium text-amber-300">全型号进行中预计合计</span>
+            </div>
+            <p className="text-xl font-bold text-amber-300">{formatCurrency(totalInProgressEstimate)}</p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-emerald-900/15 border border-emerald-700/30">
+            <div className="flex items-center gap-2 mb-2">
+              <div className="p-1.5 rounded-md bg-emerald-600/20 text-emerald-400">
+                <DollarSign className="w-4 h-4" />
+              </div>
+              <span className="text-xs font-medium text-emerald-300">全型号历史已收合计</span>
+            </div>
+            <p className="text-xl font-bold text-emerald-300">{formatCurrency(totalPastActualRevenue)}</p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-industrial-900/30 border border-industrial-700/40">
+            <div className="flex items-center gap-2 mb-2">
+              <div className="p-1.5 rounded-md bg-industrial-600/20 text-industrial-400">
+                <Calculator className="w-4 h-4" />
+              </div>
+              <span className="text-xs font-medium text-industrial-300">总计预计</span>
+            </div>
+            <p className="text-xl font-bold text-white">{formatCurrency(grandTotalEstimate)}</p>
+          </div>
+        </div>
+
         <div className="mb-6 p-4 rounded-xl bg-slate-800/50 border border-slate-700/50">
           <h4 className="text-sm font-display font-semibold text-amber-400 mb-3 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4" />
@@ -458,10 +532,26 @@ export function Dashboard() {
 
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-slate-400 flex items-center gap-1.5">
-                    <DollarSign className="w-3.5 h-3.5" />
-                    已收营收
+                    <CalendarClock className="w-3.5 h-3.5" />
+                    未来预约
                   </span>
-                  <span className="text-emerald-300 font-medium">{formatCurrency(card.projectedRevenue)}</span>
+                  <span className="text-sky-300 font-medium">{formatCurrency(card.reservedEstimate)}</span>
+                </div>
+
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-slate-400 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    进行中预计
+                  </span>
+                  <span className="text-amber-300 font-medium">{formatCurrency(card.inProgressEstimate)}</span>
+                </div>
+
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-slate-400 flex items-center gap-1.5">
+                    <DollarSign className="w-3.5 h-3.5" />
+                    历史已收
+                  </span>
+                  <span className="text-emerald-300 font-medium">{formatCurrency(card.pastActualRevenue)}</span>
                 </div>
 
                 <div className="flex items-center gap-2 pt-2 border-t border-slate-700/50">

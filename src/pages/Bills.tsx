@@ -44,9 +44,10 @@ export function Bills() {
   const flowEntries = useMemo<FlowEntry[]>(() => {
     const entries: FlowEntry[] = [];
     for (const bill of bills) {
+      if (bill.paymentStatus !== 'paid' || !bill.paidAt) continue;
       const order = orders.find((o) => o.id === bill.orderId);
       const tenantName = order?.tenantName || '';
-      const date = bill.paidAt || bill.createdAt;
+      const date = bill.paidAt;
 
       const rentAmount = bill.baseRent + bill.overtimePenalty + bill.cleaningFee + bill.damageFee;
       if (rentAmount > 0) {
@@ -115,7 +116,7 @@ export function Bills() {
     const totalDeduct = filteredFlowEntries.filter((e) => e.type === '押金抵扣').reduce((s, e) => s + e.amount, 0);
     const totalSupplement = filteredFlowEntries.filter((e) => e.type === '补收').reduce((s, e) => s + e.amount, 0);
     const totalRefund = filteredFlowEntries.filter((e) => e.type === '退款').reduce((s, e) => s + e.amount, 0);
-    const netTotal = totalRent + totalDeduct + totalSupplement + totalRefund;
+    const netTotal = totalRent + totalSupplement + totalRefund;
     return { totalRent, totalDeduct, totalSupplement, totalRefund, netTotal };
   }, [filteredFlowEntries]);
 
@@ -384,7 +385,7 @@ export function Bills() {
               </div>
               <div>
                 <p className="text-xs text-slate-400">退款金额</p>
-                <p className="text-lg font-bold text-red-400 font-display mt-1">{formatCurrency(flowSummary.totalRefund)}</p>
+                <p className="text-lg font-bold text-red-400 font-display mt-1">{formatCurrency(Math.abs(flowSummary.totalRefund))}</p>
               </div>
               <div>
                 <p className="text-xs text-slate-400">净收入</p>
@@ -393,6 +394,7 @@ export function Bills() {
                 </p>
               </div>
             </div>
+            <p className="text-xs text-slate-500 mt-4">说明：押金抵扣为支付方式不计入净收入，净收入=租金+补收-退款</p>
           </div>
         </>
       )}
