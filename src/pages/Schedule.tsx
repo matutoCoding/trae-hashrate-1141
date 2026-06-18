@@ -1,11 +1,16 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useStore } from '@/store';
 import { StatusBadge } from '@/components/StatusBadge';
 import { ChevronLeft, ChevronRight, CalendarDays, User, Clock, GripVertical } from 'lucide-react';
 import { formatDate, formatDateTime, getEquipmentModelById } from '@/utils/helpers';
 
 export function Schedule() {
-  const { equipments, equipmentModels, orders } = useStore();
+  const { equipments, equipmentModels, orders, activateReservations, markOverdueOrders } = useStore();
+
+  useEffect(() => {
+    activateReservations();
+    markOverdueOrders();
+  }, []);
   const [selectedModel, setSelectedModel] = useState<string>('all');
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
@@ -63,6 +68,7 @@ export function Schedule() {
     active: 'bg-industrial-600/80 border-industrial-400/60',
     returned: 'bg-emerald-700/60 border-emerald-500/40',
     overdue: 'bg-red-600/80 border-red-400/60',
+    reserved: 'bg-sky-500/70 border-sky-400/60',
   };
 
   const shiftDate = (days: number) => {
@@ -132,6 +138,10 @@ export function Schedule() {
           <div className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded bg-emerald-700/60" />
             <span className="text-slate-400">已归还</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded bg-sky-500/70" />
+            <span className="text-slate-400">已预约</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded bg-amber-600/60 border border-amber-400/40" />

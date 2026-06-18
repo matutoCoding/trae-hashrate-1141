@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStore } from '@/store';
+import { AllocationResult } from '@/types';
 import { StatusBadge } from '@/components/StatusBadge';
 import {
   User,
@@ -59,7 +60,7 @@ export function NewRental() {
     );
   }, [equipments, orders, form.equipmentModelId, form.startTime, form.expectedEnd]);
 
-  const allocatedEquipment = useMemo(() => {
+  const allocationResult = useMemo(() => {
     if (!form.equipmentModelId || !form.startTime || !form.expectedEnd) return null;
     return allocateEquipment(
       equipments,
@@ -97,10 +98,10 @@ export function NewRental() {
     form.expectedEnd !== '' &&
     new Date(form.expectedEnd) > new Date(form.startTime);
 
-  const canProceedStep2 = allocatedEquipment !== null;
+  const canProceedStep2 = allocationResult !== null;
 
   const handleSubmit = async () => {
-    if (!allocatedEquipment) return;
+    if (!allocationResult) return;
     setSubmitting(true);
 
     await new Promise((r) => setTimeout(r, 600));
@@ -108,7 +109,7 @@ export function NewRental() {
     const result = createRental({
       tenantName: form.tenantName,
       tenantPhone: form.tenantPhone,
-      equipmentId: allocatedEquipment.id,
+      equipmentId: allocationResult.equipment.id,
       equipmentModelId: form.equipmentModelId,
       startTime: new Date(form.startTime).toISOString(),
       expectedEnd: new Date(form.expectedEnd).toISOString(),
@@ -339,7 +340,7 @@ export function NewRental() {
         </div>
       )}
 
-      {step === 2 && allocatedEquipment && selectedModel && (
+      {step === 2 && allocationResult && selectedModel && (
         <div className="card p-6 animate-slide-up">
           <h3 className="text-lg font-display font-semibold text-white mb-5 flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-industrial-400" />
@@ -353,7 +354,7 @@ export function NewRental() {
               </div>
               <div>
                 <p className="text-white font-semibold text-lg">分配成功</p>
-                <p className="text-sm text-slate-400">系统按「最少累计使用时长优先」策略从 {availableCount} 台可用设备中择优分配</p>
+                <p className="text-sm text-slate-400">系统综合负载均衡、清洁状态、排期灵活度等多因子评分，从 {availableCount} 台可用设备中择优分配</p>
               </div>
             </div>
 
@@ -361,11 +362,11 @@ export function NewRental() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between p-3 rounded-lg bg-slate-800/60">
                   <span className="text-slate-400 text-sm">设备编号</span>
-                  <span className="text-white font-mono text-sm">{allocatedEquipment.id}</span>
+                  <span className="text-white font-mono text-sm">{allocationResult.equipment.id}</span>
                 </div>
                 <div className="flex items-center justify-between p-3 rounded-lg bg-slate-800/60">
                   <span className="text-slate-400 text-sm">设备名称</span>
-                  <span className="text-white font-medium">{allocatedEquipment.name}</span>
+                  <span className="text-white font-medium">{allocationResult.equipment.name}</span>
                 </div>
                 <div className="flex items-center justify-between p-3 rounded-lg bg-slate-800/60">
                   <span className="text-slate-400 text-sm">设备型号</span>
@@ -373,33 +374,35 @@ export function NewRental() {
                 </div>
                 <div className="flex items-center justify-between p-3 rounded-lg bg-slate-800/60">
                   <span className="text-slate-400 text-sm">当前状态</span>
-                  <StatusBadge status={allocatedEquipment.status} />
+                  <StatusBadge status={allocationResult.equipment.status} />
                 </div>
               </div>
               <div className="space-y-3">
                 <div className="flex items-center justify-between p-3 rounded-lg bg-slate-800/60">
                   <span className="text-slate-400 text-sm">累计使用</span>
-                  <span className="text-white">{allocatedEquipment.totalUsageHours} 小时</span>
+                  <span className="text-white">{allocationResult.equipment.totalUsageHours} 小时</span>
                 </div>
                 <div className="flex items-center justify-between p-3 rounded-lg bg-slate-800/60">
                   <span className="text-slate-400 text-sm">最近清洁</span>
-                  <span className="text-white">{allocatedEquipment.lastCleanDate}</span>
+                  <span className="text-white">{allocationResult.equipment.lastCleanDate}</span>
                 </div>
                 <div className="flex items-center justify-between p-3 rounded-lg bg-slate-800/60">
                   <span className="text-slate-400 text-sm">购置日期</span>
-                  <span className="text-white">{allocatedEquipment.purchaseDate}</span>
-                </div>
-                <div className="flex items-center justify-between p-3 rounded-lg bg-slate-800/60">
-                  <span className="text-slate-400 text-sm">负载均衡评级</span>
-                  <span className="text-emerald-400 font-medium">
-                    {allocatedEquipment.totalUsageHours < 100
-                      ? '★★★ 低负载优先'
-                      : allocatedEquipment.totalUsageHours < 300
-                      ? '★★ 中等负载'
-                      : '★ 高负载'}
-                  </span>
+                  <span className="text-white">{allocationResult.equipment.purchaseDate}</span>
                 </div>
               </div>
+            </div>
+
+            <div className="mt-4 p-4 rounded-lg bg-slate-800/40 border border-slate-700/50">
+              <h4 className="text-sm font-medium text-white mb-3">分配依据（综合评分 {allocationResult.score} 分）</h4>
+              <ul className="space-y-2">
+                {allocationResult.reasons.map((reason, i) => (
+                  <li key={i} className="flex items-start gap-2 text-sm">
+                    <span className="text-emerald-400 mt-0.5">●</span>
+                    <span className="text-slate-300">{reason}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
 
@@ -436,7 +439,7 @@ export function NewRental() {
         </div>
       )}
 
-      {step === 3 && allocatedEquipment && selectedModel && (
+      {step === 3 && allocationResult && selectedModel && (
         <div className="card p-6 animate-slide-up">
           <h3 className="text-lg font-display font-semibold text-white mb-5 flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-industrial-400" />
@@ -474,11 +477,11 @@ export function NewRental() {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-500">设备编号</span>
-                    <span className="text-white font-mono">{allocatedEquipment.id}</span>
+                    <span className="text-white font-mono">{allocationResult.equipment.id}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-500">设备名称</span>
-                    <span className="text-white">{allocatedEquipment.name}</span>
+                    <span className="text-white">{allocationResult.equipment.name}</span>
                   </div>
                 </div>
               </div>

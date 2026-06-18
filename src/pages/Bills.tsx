@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useStore } from '@/store';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Modal } from '@/components/Modal';
@@ -7,10 +7,15 @@ import { formatCurrency, formatDateTime } from '@/utils/helpers';
 import type { PaymentStatus } from '@/types';
 
 export function Bills() {
-  const { bills, orders, equipments, equipmentModels, updateBillPayment } = useStore();
+  const { bills, orders, equipments, equipmentModels, updateBillPayment, activateReservations, markOverdueOrders } = useStore();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedBill, setSelectedBill] = useState<string | null>(null);
+
+  useEffect(() => {
+    activateReservations();
+    markOverdueOrders();
+  }, [activateReservations, markOverdueOrders]);
 
   const filteredBills = bills
     .filter((b) => {
@@ -228,6 +233,34 @@ export function Bills() {
                     {formatCurrency(bill.totalAmount)}
                   </span>
                 </div>
+                {(bill.depositHeld > 0 || bill.depositRefund > 0 || bill.supplementAmount > 0) && (
+                  <>
+                    <div className="border-t border-slate-700/50 my-2" />
+                    <div className="text-xs text-slate-400 mb-2 font-medium">押金结算</div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-400">收取押金</span>
+                      <span className="text-amber-300">{formatCurrency(bill.depositHeld)}</span>
+                    </div>
+                    {bill.depositDeducted > 0 && (
+                      <div className="flex justify-between items-center mt-1">
+                        <span className="text-slate-400">押金抵扣</span>
+                        <span className="text-white">-{formatCurrency(bill.depositDeducted)}</span>
+                      </div>
+                    )}
+                    {bill.depositRefund > 0 && (
+                      <div className="flex justify-between items-center mt-1">
+                        <span className="text-emerald-400">退还押金</span>
+                        <span className="text-emerald-400 font-medium">{formatCurrency(bill.depositRefund)}</span>
+                      </div>
+                    )}
+                    {bill.supplementAmount > 0 && (
+                      <div className="flex justify-between items-center mt-1">
+                        <span className="text-red-400">需补收</span>
+                        <span className="text-red-400 font-medium">{formatCurrency(bill.supplementAmount)}</span>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
               {bill.paidAt && (
                 <p className="mt-4 pt-4 border-t border-slate-700/50 text-sm text-slate-400">

@@ -45,6 +45,7 @@ export function getStatusLabel(status: string): string {
     idle: '空闲',
     rented: '出租中',
     maintenance: '维修中',
+    reserved: '已预约',
     active: '进行中',
     returned: '已归还',
     overdue: '已逾期',

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   Equipment,
   EquipmentModel,
+  EquipmentStatus,
   RentalOrder,
   Bill,
   ToastMessage,
@@ -17,11 +18,30 @@ import {
 import { generateId, hoursBetween } from '@/utils/helpers';
 import { calculateBaseRent, calculateOvertimePenalty } from '@/utils/pricing';
 
-interface AppState {
+const STORAGE_KEY = 'rental-station-data';
+
+function loadFromStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return JSON.parse(raw) as T;
+  } catch {}
+  return fallback;
+}
+
+function saveToStorage(key: string, data: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(data));
+  } catch {}
+}
+
+interface PersistedState {
   equipmentModels: EquipmentModel[];
   equipments: Equipment[];
   orders: RentalOrder[];
   bills: Bill[];
+}
+
+interface AppState extends PersistedState {
   toasts: ToastMessage[];
   addToast: (type: ToastMessage['type'], message: string) => void;
   removeToast: (id: string) => void;
@@ -50,13 +70,42 @@ interface AppState {
     }
   ) => Bill | null;
   updateBillPayment: (billId: string, status: PaymentStatus) => void;
+  activateReservations: () => void;
+  markOverdueOrders: () => void;
+  exportData: () => string;
+  importData: (json: string) => boolean;
+  resetData: () => void;
+}
+
+function getPersistedData(): PersistedState {
+  const stored = loadFromStorage<PersistedState | null>(STORAGE_KEY, null);
+  if (stored && stored.equipments && stored.orders && stored.bills && stored.equipmentModels) {
+    return stored;
+  }
+  return {
+    equipmentModels: initialEquipmentModels,
+    equipments: initialEquipments,
+    orders: initialOrders,
+    bills: initialBills,
+  };
+}
+
+const initial = getPersistedData();
+
+function persist(state: PersistedState) {
+  saveToStorage(STORAGE_KEY, {
+    equipmentModels: state.equipmentModels,
+    equipments: state.equipments,
+    orders: state.orders,
+    bills: state.bills,
+  });
 }
 
 export const useStore = create<AppState>((set, get) => ({
-  equipmentModels: initialEquipmentModels,
-  equipments: initialEquipments,
-  orders: initialOrders,
-  bills: initialBills,
+  equipmentModels: initial.equipmentModels,
+  equipments: initial.equipments,
+  orders: initial.orders,
+  bills: initial.bills,
   toasts: [],
 
   addToast: (type, message) => {
@@ -73,30 +122,46 @@ export const useStore = create<AppState>((set, get) => ({
 
   addEquipment: (equipment) => {
     const newEq: Equipment = { ...equipment, id: generateId('EQ') };
-    set((state) => ({ equipments: [...state.equipments, newEq] }));
+    set((state) => {
+      const next = { equipments: [...state.equipments, newEq] };
+      persist({ ...state, ...next });
+      return next;
+    });
     get().addToast('success', `设备 ${newEq.name} 已创建`);
   },
 
   updateEquipment: (id, updates) => {
-    set((state) => ({
-      equipments: state.equipments.map((eq) =>
-        eq.id === id ? { ...eq, ...updates } : eq
-      ),
-    }));
+    set((state) => {
+      const next = {
+        equipments: state.equipments.map((eq) =>
+          eq.id === id ? { ...eq, ...updates } : eq
+        ),
+      };
+      persist({ ...state, ...next });
+      return next;
+    });
   },
 
   addEquipmentModel: (model) => {
     const newModel: EquipmentModel = { ...model, id: generateId('MDL') };
-    set((state) => ({ equipmentModels: [...state.equipmentModels, newModel] }));
+    set((state) => {
+      const next = { equipmentModels: [...state.equipmentModels, newModel] };
+      persist({ ...state, ...next });
+      return next;
+    });
     get().addToast('success', `设备型号 ${newModel.name} 已创建`);
   },
 
   updateEquipmentModel: (id, updates) => {
-    set((state) => ({
-      equipmentModels: state.equipmentModels.map((m) =>
-        m.id === id ? { ...m, ...updates } : m
-      ),
-    }));
+    set((state) => {
+      const next = {
+        equipmentModels: state.equipmentModels.map((m) =>
+          m.id === id ? { ...m, ...updates } : m
+        ),
+      };
+      persist({ ...state, ...next });
+      return next;
+    });
   },
 
   createRental: (params) => {
@@ -109,10 +174,13 @@ export const useStore = create<AppState>((set, get) => ({
       return null;
     }
 
+    const isFuture = new Date(params.startTime).getTime() > Date.now();
+    const orderStatus = isFuture ? 'reserved' : 'active';
+
     const order: RentalOrder = {
       id: generateId('ORD'),
       ...params,
-      status: 'active',
+      status: orderStatus,
       deposit: model.deposit,
       createdAt: new Date().toISOString(),
     };
@@ -126,20 +194,31 @@ export const useStore = create<AppState>((set, get) => ({
       overtimePenalty: 0,
       cleaningFee: 0,
       damageFee: 0,
+      depositHeld: model.deposit,
+      depositDeducted: 0,
+      depositRefund: 0,
+      supplementAmount: 0,
       totalAmount: baseRent,
       paymentStatus: 'unpaid',
       createdAt: new Date().toISOString(),
     };
 
-    set((state) => ({
-      orders: [...state.orders, order],
-      bills: [...state.bills, bill],
-      equipments: state.equipments.map((eq) =>
-        eq.id === params.equipmentId ? { ...eq, status: 'rented' as const } : eq
-      ),
-    }));
+    set((state) => {
+      const next = {
+        orders: [...state.orders, order],
+        bills: [...state.bills, bill],
+        equipments: state.equipments.map((eq) =>
+          eq.id === params.equipmentId && !isFuture
+            ? { ...eq, status: 'rented' as const }
+            : eq
+        ),
+      };
+      persist({ ...state, ...next });
+      return next;
+    });
 
-    get().addToast('success', `租赁订单 ${order.id} 已创建，已分配设备 ${equipment.name}`);
+    const statusText = isFuture ? '已预约' : '已分配';
+    get().addToast('success', `租赁订单 ${order.id} ${statusText}，设备 ${equipment.name}`);
     return { order, bill };
   },
 
@@ -148,6 +227,11 @@ export const useStore = create<AppState>((set, get) => ({
     const order = orders.find((o) => o.id === orderId);
     if (!order) {
       get().addToast('error', '订单不存在');
+      return null;
+    }
+
+    if (new Date(params.actualEnd).getTime() < new Date(order.startTime).getTime()) {
+      get().addToast('error', '实际归还时间不能早于租用开始时间');
       return null;
     }
 
@@ -163,8 +247,23 @@ export const useStore = create<AppState>((set, get) => ({
       order.expectedEnd,
       params.actualEnd
     );
-    const totalAmount =
-      baseRent + overtimePenalty + params.cleaningFee + params.damageFee;
+    const totalFees = baseRent + overtimePenalty + params.cleaningFee + params.damageFee;
+    const deposit = order.deposit;
+
+    let depositDeducted: number;
+    let depositRefund: number;
+    let supplementAmount: number;
+
+    if (totalFees <= deposit) {
+      depositDeducted = totalFees;
+      depositRefund = deposit - totalFees;
+      supplementAmount = 0;
+    } else {
+      depositDeducted = deposit;
+      depositRefund = 0;
+      supplementAmount = totalFees - deposit;
+    }
+
     const usageHours = hoursBetween(order.startTime, params.actualEnd);
 
     const updatedOrder: RentalOrder = {
@@ -182,6 +281,10 @@ export const useStore = create<AppState>((set, get) => ({
         overtimePenalty: 0,
         cleaningFee: 0,
         damageFee: 0,
+        depositHeld: deposit,
+        depositDeducted: 0,
+        depositRefund: 0,
+        supplementAmount: 0,
         totalAmount: 0,
         paymentStatus: 'unpaid' as const,
         createdAt: new Date().toISOString(),
@@ -192,45 +295,146 @@ export const useStore = create<AppState>((set, get) => ({
       damageFee: params.damageFee,
       damageRemark: params.damageRemark,
       cleaningStatus: params.cleaningStatus,
-      totalAmount,
+      depositHeld: deposit,
+      depositDeducted,
+      depositRefund,
+      supplementAmount,
+      totalAmount: totalFees,
     };
 
     const newEquipmentStatus =
-      params.cleaningStatus === 'needs_repair' ? 'maintenance' : 'idle';
+      (params.cleaningStatus === 'needs_repair' ? 'maintenance' : 'idle') as EquipmentStatus;
 
-    set((state) => ({
-      orders: state.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
-      bills: existingBill
-        ? state.bills.map((b) => (b.id === existingBill.id ? updatedBill : b))
-        : [...state.bills, updatedBill],
-      equipments: state.equipments.map((eq) =>
-        eq.id === order.equipmentId
-          ? {
-              ...eq,
-              status: newEquipmentStatus,
-              totalUsageHours: eq.totalUsageHours + usageHours,
-              lastCleanDate: new Date().toISOString().split('T')[0],
-            }
-          : eq
-      ),
-    }));
+    set((state) => {
+      const next = {
+        orders: state.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
+        bills: existingBill
+          ? state.bills.map((b) => (b.id === existingBill.id ? updatedBill : b))
+          : [...state.bills, updatedBill],
+        equipments: state.equipments.map((eq) =>
+          eq.id === order.equipmentId
+            ? {
+                ...eq,
+                status: newEquipmentStatus,
+                totalUsageHours: eq.totalUsageHours + usageHours,
+                lastCleanDate: new Date().toISOString().split('T')[0],
+              }
+            : eq
+        ),
+      };
+      persist({ ...state, ...next });
+      return next;
+    });
 
     get().addToast('success', `设备已归还，账单 ${updatedBill.id} 已更新`);
     return updatedBill;
   },
 
   updateBillPayment: (billId, status) => {
-    set((state) => ({
-      bills: state.bills.map((b) =>
-        b.id === billId
-          ? {
-              ...b,
-              paymentStatus: status,
-              paidAt: status === 'paid' ? new Date().toISOString() : b.paidAt,
-            }
-          : b
-      ),
-    }));
+    set((state) => {
+      const next = {
+        bills: state.bills.map((b) =>
+          b.id === billId
+            ? {
+                ...b,
+                paymentStatus: status,
+                paidAt: status === 'paid' ? new Date().toISOString() : b.paidAt,
+              }
+            : b
+        ),
+      };
+      persist({ ...state, ...next });
+      return next;
+    });
     get().addToast('success', `账单状态已更新为${status === 'paid' ? '已支付' : status === 'refunded' ? '已退款' : '待支付'}`);
+  },
+
+  activateReservations: () => {
+    const now = Date.now();
+    set((state) => {
+      let equipmentUpdates = new Map<string, string>();
+      const updatedOrders = state.orders.map((o) => {
+        if (o.status === 'reserved' && new Date(o.startTime).getTime() <= now) {
+          const eq = state.equipments.find((e) => e.id === o.equipmentId);
+          if (eq && eq.status === 'idle') {
+            equipmentUpdates.set(o.equipmentId, 'rented');
+          }
+          return { ...o, status: 'active' as const };
+        }
+        return o;
+      });
+
+      if (equipmentUpdates.size === 0 && updatedOrders === state.orders) return state;
+
+      const updatedEquipments = state.equipments.map((eq) => {
+        const newStatus = equipmentUpdates.get(eq.id);
+        return newStatus ? { ...eq, status: newStatus as Equipment['status'] } : eq;
+      });
+
+      const next = { orders: updatedOrders, equipments: updatedEquipments };
+      persist({ ...state, ...next });
+      return next;
+    });
+  },
+
+  markOverdueOrders: () => {
+    const now = Date.now();
+    set((state) => {
+      const updatedOrders = state.orders.map((o) => {
+        if (o.status === 'active' && new Date(o.expectedEnd).getTime() < now) {
+          return { ...o, status: 'overdue' as const };
+        }
+        return o;
+      });
+      const changed = updatedOrders.some((o, i) => o !== state.orders[i]);
+      if (!changed) return state;
+      const next = { orders: updatedOrders };
+      persist({ ...state, ...next });
+      return next;
+    });
+  },
+
+  exportData: () => {
+    const { equipmentModels, equipments, orders, bills } = get();
+    return JSON.stringify({ equipmentModels, equipments, orders, bills, exportedAt: new Date().toISOString() }, null, 2);
+  },
+
+  importData: (json) => {
+    try {
+      const data = JSON.parse(json);
+      if (!data.equipments || !data.orders || !data.bills || !data.equipmentModels) {
+        get().addToast('error', '数据格式不正确，缺少必要字段');
+        return false;
+      }
+      set((state) => {
+        const next = {
+          equipmentModels: data.equipmentModels,
+          equipments: data.equipments,
+          orders: data.orders,
+          bills: data.bills,
+        };
+        persist({ ...state, ...next });
+        return next;
+      });
+      get().addToast('success', '数据导入成功');
+      return true;
+    } catch {
+      get().addToast('error', '数据格式错误，请检查JSON格式');
+      return false;
+    }
+  },
+
+  resetData: () => {
+    set((state) => {
+      const next = {
+        equipmentModels: initialEquipmentModels,
+        equipments: initialEquipments,
+        orders: initialOrders,
+        bills: initialBills,
+      };
+      persist({ ...state, ...next });
+      return next;
+    });
+    get().addToast('success', '数据已重置为初始状态');
   },
 }));

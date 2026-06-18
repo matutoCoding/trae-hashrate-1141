@@ -5,6 +5,7 @@ const statusStyles: Record<string, string> = {
   idle: 'bg-emerald-600/20 text-emerald-300 border-emerald-500/30',
   rented: 'bg-amber-600/20 text-amber-300 border-amber-500/30',
   maintenance: 'bg-red-600/20 text-red-300 border-red-500/30',
+  reserved: 'bg-sky-600/20 text-sky-300 border-sky-500/30',
   active: 'bg-industrial-600/20 text-industrial-300 border-industrial-500/30',
   returned: 'bg-emerald-600/20 text-emerald-300 border-emerald-500/30',
   overdue: 'bg-red-600/20 text-red-300 border-red-500/30',

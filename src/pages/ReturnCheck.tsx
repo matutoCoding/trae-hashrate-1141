@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useStore } from '@/store';
 import { StatusBadge } from '@/components/StatusBadge';
 import {
@@ -9,17 +9,23 @@ import {
 import type { CleaningStatus } from '@/types';
 
 export function ReturnCheck() {
-  const { orders, equipments, equipmentModels, returnEquipment, addToast } = useStore();
+  const { orders, equipments, equipmentModels, returnEquipment, addToast, activateReservations, markOverdueOrders } = useStore();
 
   const [search, setSearch] = useState('');
   const [step, setStep] = useState<'search' | 'check'>('search');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [actualEnd, setActualEnd] = useState(toLocalInputValue(new Date()));
+  const [returnTimeError, setReturnTimeError] = useState('');
 
   const [cleaningStatus, setCleaningStatus] = useState<CleaningStatus>('qualified');
   const [cleaningFee, setCleaningFee] = useState(0);
   const [damageFee, setDamageFee] = useState(0);
   const [damageRemark, setDamageRemark] = useState('');
+
+  useEffect(() => {
+    activateReservations();
+    markOverdueOrders();
+  }, [activateReservations, markOverdueOrders]);
 
   const activeOrders = orders.filter(
     (o) => o.status === 'active' || o.status === 'overdue'
@@ -63,6 +69,10 @@ export function ReturnCheck() {
 
   const handleSubmit = () => {
     if (!selectedOrderId || !preview) return;
+    if (selectedOrder && new Date(actualEnd) < new Date(selectedOrder.startTime)) {
+      addToast('error', '归还时间不能早于租用开始时间');
+      return;
+    }
     returnEquipment(selectedOrderId, {
       actualEnd: new Date(actualEnd).toISOString(),
       cleaningStatus,
@@ -211,9 +221,17 @@ export function ReturnCheck() {
                     <input
                       type="datetime-local"
                       value={actualEnd}
-                      onChange={(e) => setActualEnd(e.target.value)}
+                      onChange={(e) => {
+                        setActualEnd(e.target.value);
+                        if (selectedOrder && new Date(e.target.value) < new Date(selectedOrder.startTime)) {
+                          setReturnTimeError('归还时间不能早于租用开始时间');
+                        } else {
+                          setReturnTimeError('');
+                        }
+                      }}
                       className="input"
                     />
+                    {returnTimeError && <p className="text-xs text-red-400 mt-1">{returnTimeError}</p>}
                     {preview.usageHours > 0 && (
                       <p className="text-xs text-slate-400 mt-1">
                         实际使用时长：{preview.usageHours} 小时
@@ -341,32 +359,40 @@ export function ReturnCheck() {
                     </div>
                   )}
                   <div className="border-t border-slate-700/50 my-2" />
+                  <div className="text-xs text-slate-400 mb-2 font-medium">押金结算</div>
                   <div className="flex justify-between items-center">
-                    <span className="text-slate-400">押金</span>
-                    <span className="text-amber-300 font-medium">
-                      {formatCurrency(selectedModel.deposit)}
-                    </span>
+                    <span className="text-slate-400 text-sm">收取押金</span>
+                    <span className="text-amber-300">{formatCurrency(selectedModel.deposit)}</span>
                   </div>
-                  <div className="border-t border-slate-700/50 my-2" />
-                  <div className="flex justify-between items-center pt-2">
-                    <span className="text-white font-semibold">应付总额</span>
-                    <span className="text-white font-bold text-2xl font-display">
-                      {formatCurrency(preview.total)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center pt-1">
-                    <span className="text-xs text-slate-500">押金抵扣后实收</span>
-                    <span className={`font-semibold ${preview.total - selectedModel.deposit > 0 ? 'text-red-400' : 'text-emerald-400'}`}>
-                      {preview.total - selectedModel.deposit > 0
-                        ? `补收 ${formatCurrency(preview.total - selectedModel.deposit)}`
-                        : `退还 ${formatCurrency(selectedModel.deposit - preview.total)}`}
-                    </span>
-                  </div>
+                  {preview.total <= selectedModel.deposit ? (
+                    <>
+                      <div className="flex justify-between items-center mt-1">
+                        <span className="text-slate-400 text-sm">押金抵扣</span>
+                        <span className="text-white">-{formatCurrency(preview.total)}</span>
+                      </div>
+                      <div className="flex justify-between items-center mt-1">
+                        <span className="text-emerald-400 text-sm">退还押金</span>
+                        <span className="text-emerald-400 font-medium">{formatCurrency(selectedModel.deposit - preview.total)}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex justify-between items-center mt-1">
+                        <span className="text-slate-400 text-sm">押金抵扣</span>
+                        <span className="text-white">-{formatCurrency(selectedModel.deposit)}</span>
+                      </div>
+                      <div className="flex justify-between items-center mt-1">
+                        <span className="text-red-400 text-sm">需补收</span>
+                        <span className="text-red-400 font-medium">{formatCurrency(preview.total - selectedModel.deposit)}</span>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <button
                   onClick={handleSubmit}
-                  className="w-full mt-6 btn-success py-3"
+                  disabled={!!returnTimeError}
+                  className="w-full mt-6 btn-success py-3 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <CheckCircle2 className="w-5 h-5" />
                   确认归还

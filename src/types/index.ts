@@ -1,5 +1,5 @@
 export type EquipmentStatus = 'idle' | 'rented' | 'maintenance';
-export type OrderStatus = 'active' | 'returned' | 'overdue' | 'cancelled';
+export type OrderStatus = 'reserved' | 'active' | 'returned' | 'overdue' | 'cancelled';
 export type PaymentStatus = 'unpaid' | 'paid' | 'refunded';
 export type CleaningStatus = 'qualified' | 'needs_cleaning' | 'needs_repair';
 
@@ -51,10 +51,20 @@ export interface Bill {
   damageFee: number;
   damageRemark?: string;
   cleaningStatus?: CleaningStatus;
+  depositHeld: number;
+  depositDeducted: number;
+  depositRefund: number;
+  supplementAmount: number;
   totalAmount: number;
   paymentStatus: PaymentStatus;
   createdAt: string;
   paidAt?: string;
+}
+
+export interface AllocationResult {
+  equipment: Equipment;
+  score: number;
+  reasons: string[];
 }
 
 export interface ToastMessage {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useStore } from '@/store';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Modal } from '@/components/Modal';
@@ -7,7 +7,12 @@ import { Link } from 'react-router-dom';
 import { formatDateTime, formatCurrency } from '@/utils/helpers';
 
 export function RentalList() {
-  const { orders, equipments, equipmentModels, bills } = useStore();
+  const { orders, equipments, equipmentModels, bills, activateReservations, markOverdueOrders } = useStore();
+
+  useEffect(() => {
+    activateReservations();
+    markOverdueOrders();
+  }, [activateReservations, markOverdueOrders]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedOrder, setSelectedOrder] = useState<string | null>(null);
@@ -52,6 +57,7 @@ export function RentalList() {
             className="input-sm w-full sm:w-auto"
           >
             <option value="all">全部状态</option>
+            <option value="reserved">已预约</option>
             <option value="active">进行中</option>
             <option value="returned">已归还</option>
             <option value="overdue">已逾期</option>

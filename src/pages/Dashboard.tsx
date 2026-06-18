@@ -11,16 +11,24 @@ import {
   PackageCheck,
   Receipt,
   Clock,
+  CalendarClock,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatCurrency, formatDateTime } from '@/utils/helpers';
+import { useEffect } from 'react';
 
 export function Dashboard() {
-  const { equipments, orders, bills, equipmentModels } = useStore();
+  const { equipments, orders, bills, equipmentModels, activateReservations, markOverdueOrders } = useStore();
+
+  useEffect(() => {
+    activateReservations();
+    markOverdueOrders();
+  }, [activateReservations, markOverdueOrders]);
 
   const idleCount = equipments.filter((e) => e.status === 'idle').length;
   const rentedCount = equipments.filter((e) => e.status === 'rented').length;
   const maintenanceCount = equipments.filter((e) => e.status === 'maintenance').length;
+  const reservedOrders = orders.filter((o) => o.status === 'reserved');
   const activeOrders = orders.filter((o) => o.status === 'active' || o.status === 'overdue');
   const overdueOrders = orders.filter((o) => o.status === 'overdue');
   const today = new Date();
@@ -55,7 +63,7 @@ export function Dashboard() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <StatCard
           title="设备总数"
           value={equipments.length}
@@ -63,6 +71,14 @@ export function Dashboard() {
           iconBg="bg-industrial-600/30 text-industrial-300"
           gradient="from-industrial-800/30 to-slate-900/60"
           trend={{ value: `空闲 ${idleCount} / 在租 ${rentedCount}`, up: true }}
+        />
+        <StatCard
+          title="预约订单"
+          value={reservedOrders.length}
+          icon={CalendarClock}
+          iconBg="bg-sky-600/30 text-sky-300"
+          gradient="from-sky-800/20 to-slate-900/60"
+          trend={{ value: '等待生效', up: true }}
         />
         <StatCard
           title="进行中订单"
