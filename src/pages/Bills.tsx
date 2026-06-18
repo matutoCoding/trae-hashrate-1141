@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useStore } from '@/store';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Modal } from '@/components/Modal';
-import { Search, Eye, Receipt, User, Wrench, DollarSign, AlertTriangle, CheckCircle2, Calendar, Filter } from 'lucide-react';
+import { Search, Eye, Receipt, User, Wrench, DollarSign, AlertTriangle, CheckCircle2, Calendar, Filter, Download } from 'lucide-react';
 import { formatCurrency, formatDateTime } from '@/utils/helpers';
 import type { PaymentStatus } from '@/types';
 
@@ -147,6 +147,83 @@ export function Bills() {
     updateBillPayment(billId, 'paid');
   };
 
+  const handleExportCSV = () => {
+    const headers = [
+      '账单号', '创建时间', '支付时间', '租客姓名', '租客电话',
+      '设备名称', '设备型号', '订单号', '订单状态',
+      '基础租金', '超期罚金', '清洁费', '损坏费', '应付总额',
+      '收取押金', '押金抵扣', '退还押金', '补收金额', '净现金流',
+      '账单支付状态'
+    ];
+
+    const statusMap: Record<string, string> = {
+      reserved: '已预订',
+      active: '租赁中',
+      returned: '已归还',
+      overdue: '已超期',
+      cancelled: '已取消',
+    };
+
+    const paymentStatusMap: Record<string, string> = {
+      unpaid: '待支付',
+      paid: '已支付',
+      refunded: '已退款',
+    };
+
+    const rows = filteredBills.map((b) => {
+      const order = orders.find((o) => o.id === b.orderId);
+      const eq = order ? equipments.find((e) => e.id === order.equipmentId) : null;
+      const model = order ? equipmentModels.find((m) => m.id === order.equipmentModelId) : null;
+      const netCashFlow = b.baseRent + b.overtimePenalty + b.cleaningFee + b.damageFee + b.supplementAmount - b.depositRefund;
+      return [
+        b.id,
+        b.createdAt,
+        b.paidAt || '',
+        order?.tenantName || '',
+        order?.tenantPhone || '',
+        eq?.name || '',
+        model?.name || '',
+        order?.id || '',
+        order ? statusMap[order.status] || order.status : '',
+        b.baseRent,
+        b.overtimePenalty,
+        b.cleaningFee,
+        b.damageFee,
+        b.totalAmount,
+        b.depositHeld,
+        b.depositDeducted,
+        b.depositRefund,
+        b.supplementAmount,
+        netCashFlow,
+        paymentStatusMap[b.paymentStatus] || b.paymentStatus,
+      ];
+    });
+
+    const escapeCSV = (val: any) => {
+      const str = String(val ?? '');
+      if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
+        return '"' + str.replace(/"/g, '""') + '"';
+      }
+      return str;
+    };
+
+    const csvContent = [headers, ...rows].map((row) => row.map(escapeCSV).join(',')).join('\r\n');
+    const BOM = '\ufeff';
+    const blob = new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const today = new Date();
+    const yyyy = today.getFullYear();
+    const mm = String(today.getMonth() + 1).padStart(2, '0');
+    const dd = String(today.getDate()).padStart(2, '0');
+    link.href = url;
+    link.download = `bills-export-${yyyy}-${mm}-${dd}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6 animate-fade-in">
       <div className="flex gap-2 mb-4">
@@ -197,6 +274,13 @@ export function Bills() {
                 <option value="paid">已支付</option>
                 <option value="refunded">已退款</option>
               </select>
+              <button
+                onClick={handleExportCSV}
+                className="btn-secondary text-sm flex items-center gap-1.5 w-full sm:w-auto justify-center"
+              >
+                <Download className="w-4 h-4" />
+                导出CSV
+              </button>
             </div>
           </div>
 
@@ -528,6 +612,78 @@ export function Bills() {
                 </div>
               </div>
             )}
+
+            <div className="p-4 rounded-lg bg-slate-800/40">
+              <h4 className="text-xs text-slate-400 mb-4 flex items-center gap-1.5">
+                <Receipt className="w-3.5 h-3.5" />
+                审计时间线
+              </h4>
+              <div className="relative pl-5">
+                <div className="absolute left-1.5 top-1.5 bottom-1.5 w-0.5 border-l-2 border-slate-700" />
+                <div className="space-y-4">
+                  {bill.createdAt && (
+                    <div className="relative">
+                      <div className="absolute -left-[1.1rem] top-1.5 w-3 h-3 rounded-full bg-slate-500" />
+                      <div>
+                        <p className="text-xs text-slate-500">{formatDateTime(bill.createdAt)}</p>
+                        <p className="text-sm text-slate-200">📄 账单创建</p>
+                      </div>
+                    </div>
+                  )}
+                  {(bill.paymentStatus === 'paid' || bill.paymentStatus === 'refunded') && bill.paidAt && (
+                    <div className="relative">
+                      <div className="absolute -left-[1.1rem] top-1.5 w-3 h-3 rounded-full bg-emerald-500" />
+                      <div>
+                        <p className="text-xs text-slate-500">{formatDateTime(bill.paidAt)}</p>
+                        <p className="text-sm text-slate-200">💰 收款完成</p>
+                      </div>
+                    </div>
+                  )}
+                  {billOrder?.actualEnd && (
+                    <div className="relative">
+                      <div className="absolute -left-[1.1rem] top-1.5 w-3 h-3 rounded-full bg-industrial-500" />
+                      <div>
+                        <p className="text-xs text-slate-500">{formatDateTime(billOrder.actualEnd)}</p>
+                        <p className="text-sm text-slate-200">✅ 归还结算</p>
+                      </div>
+                    </div>
+                  )}
+                  {bill.depositDeducted > 0 && bill.paidAt && (
+                    <div className="relative">
+                      <div className="absolute -left-[1.1rem] top-1.5 w-3 h-3 rounded-full bg-sky-500" />
+                      <div>
+                        <p className="text-xs text-slate-500">{formatDateTime(bill.paidAt)}</p>
+                        <p className="text-sm text-slate-200 flex items-center gap-2">
+                          🔽 押金抵扣 <span className="text-white font-medium">{formatCurrency(bill.depositDeducted)}</span>
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {bill.supplementAmount > 0 && bill.paidAt && (
+                    <div className="relative">
+                      <div className="absolute -left-[1.1rem] top-1.5 w-3 h-3 rounded-full bg-amber-500" />
+                      <div>
+                        <p className="text-xs text-slate-500">{formatDateTime(bill.paidAt)}</p>
+                        <p className="text-sm text-slate-200 flex items-center gap-2">
+                          ⬆️ 补收 <span className="text-white font-medium">{formatCurrency(bill.supplementAmount)}</span>
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {(bill.depositRefund > 0 || bill.paymentStatus === 'refunded') && (
+                    <div className="relative">
+                      <div className="absolute -left-[1.1rem] top-1.5 w-3 h-3 rounded-full bg-red-500" />
+                      <div>
+                        <p className="text-xs text-slate-500">{formatDateTime(bill.paidAt || bill.createdAt)}</p>
+                        <p className="text-sm text-slate-200 flex items-center gap-2">
+                          ⬇️ 退款 <span className="text-white font-medium">{formatCurrency(bill.depositRefund > 0 ? bill.depositRefund : bill.totalAmount)}</span>
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
 
             {bill.paymentStatus === 'unpaid' && (
               <button onClick={() => handleMarkPaid(bill.id)} className="w-full btn-success py-3">

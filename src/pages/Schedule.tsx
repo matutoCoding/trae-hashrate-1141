@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useStore } from '@/store';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Modal } from '@/components/Modal';
@@ -9,12 +9,32 @@ import { formatDate, formatDateTime, formatCurrency, getEquipmentModelById } fro
 export function Schedule() {
   const { equipments, equipmentModels, orders, bills, activateReservations, markOverdueOrders } = useStore();
 
+  const [searchParams, setSearchParams] = useSearchParams();
+
   useEffect(() => {
     activateReservations();
     markOverdueOrders();
   }, []);
   const [selectedModel, setSelectedModel] = useState<string>('all');
   const [tenantFilter, setTenantFilter] = useState('');
+
+  useEffect(() => {
+    const modelFromUrl = searchParams.get('model');
+    if (modelFromUrl && equipmentModels.some((m) => m.id === modelFromUrl)) {
+      setSelectedModel(modelFromUrl);
+    }
+    const tenantFromUrl = searchParams.get('tenant');
+    if (tenantFromUrl) {
+      setTenantFilter(tenantFromUrl);
+    }
+  }, [searchParams, equipmentModels]);
+
+  useEffect(() => {
+    const params: Record<string, string> = {};
+    if (selectedModel !== 'all') params.model = selectedModel;
+    if (tenantFilter.trim() !== '') params.tenant = tenantFilter;
+    setSearchParams(params, { replace: true });
+  }, [selectedModel, tenantFilter, setSearchParams]);
   const [selectedScheduleOrder, setSelectedScheduleOrder] = useState<string | null>(null);
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
@@ -219,6 +239,19 @@ export function Schedule() {
             >
               重置筛选
             </button>
+
+            {(selectedModel !== 'all' || tenantFilter !== '') && (
+              <button
+                onClick={() => {
+                  setSelectedModel('all');
+                  setTenantFilter('');
+                  setSearchParams({});
+                }}
+                className="btn-secondary text-sm whitespace-nowrap"
+              >
+                清除筛选
+              </button>
+            )}
           </div>
         </div>
 

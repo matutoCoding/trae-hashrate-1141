@@ -91,16 +91,36 @@ export function Dashboard() {
       (o) => o.status === 'reserved' && o.equipmentModelId === model.id
     ).length;
 
-    const modelOverdueCount = orders.filter(
-      (o) => o.status === 'overdue' && o.equipmentModelId === model.id
+    const modelOrders = orders.filter((o) => o.equipmentModelId === model.id);
+    const returnedOrders = modelOrders.filter((o) => o.status === 'returned');
+
+    const avgTurnoverDays = (() => {
+      if (returnedOrders.length === 0) return 0;
+      const totalDays = returnedOrders.reduce((sum, order) => {
+        const start = new Date(order.startTime).getTime();
+        const end = new Date(order.actualEnd!).getTime();
+        return sum + Math.max(0, (end - start) / ms24h);
+      }, 0);
+      return Math.round((totalDays / returnedOrders.length) * 10) / 10;
+    })();
+
+    const idleEquipmentCount = modelEquipments.filter((e) => e.status === 'idle').length;
+    const idleRate = modelTotal > 0 ? Math.round((idleEquipmentCount / modelTotal) * 100) : 0;
+
+    const overdueCount = modelOrders.filter((o) => {
+      if (o.status === 'overdue') return true;
+      if (o.status === 'returned' && o.actualEnd && o.expectedEnd) {
+        return new Date(o.actualEnd).getTime() > new Date(o.expectedEnd).getTime();
+      }
+      return false;
+    }).length;
+
+    const maintenanceCountForModel = modelEquipments.filter(
+      (e) => e.status === 'maintenance'
     ).length;
 
-    const modelOrderIds = new Set(
-      orders.filter((o) => o.equipmentModelId === model.id).map((o) => o.id)
-    );
-    const returnedOrderIds = new Set(
-      orders.filter((o) => o.equipmentModelId === model.id && o.status === 'returned').map((o) => o.id)
-    );
+    const modelOrderIds = new Set(modelOrders.map((o) => o.id));
+    const returnedOrderIds = new Set(returnedOrders.map((o) => o.id));
     const pastActualRevenue = bills
       .filter((b) => b.paymentStatus === 'paid' && modelOrderIds.has(b.orderId) && returnedOrderIds.has(b.orderId))
       .reduce((sum, b) => sum + b.baseRent + b.overtimePenalty, 0);
@@ -133,10 +153,15 @@ export function Dashboard() {
       rentedCount: modelRented,
       totalCount: modelTotal,
       utilRate: modelUtilRate,
-      overdueCount: modelOverdueCount,
       pastActualRevenue,
       inProgressEstimate,
       reservedEstimate,
+      avgTurnoverDays,
+      idleEquipmentCount,
+      currentlyIdleCount: idleEquipmentCount,
+      idleRate,
+      overdueCount,
+      maintenanceCount: maintenanceCountForModel,
     };
   });
 
@@ -485,94 +510,147 @@ export function Dashboard() {
           各型号运营分析
         </h4>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {opsModelCards.map((card) => (
-            <div
-              key={card.id}
-              className="p-4 rounded-xl bg-slate-800/40 border border-slate-700/40 hover:border-industrial-500/30 transition-colors"
-            >
-              <div className="flex items-start justify-between mb-3">
-                <div>
-                  <h5 className="text-white font-medium">{card.name}</h5>
-                  <p className="text-xs text-slate-500">{card.category}</p>
-                </div>
-                {card.overdueCount > 0 && (
-                  <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-red-600/20 text-red-300 border border-red-500/30">
-                    {card.overdueCount}逾期
-                  </span>
-                )}
-              </div>
+          {opsModelCards.map((card) => {
+            const idleColorClass =
+              card.idleRate > 50 ? 'text-red-300' : card.idleRate > 25 ? 'text-slate-300' : 'text-emerald-300';
+            const overdueColorClass = card.overdueCount > 0 ? 'text-red-300' : 'text-slate-400';
+            const maintenanceColorClass = card.maintenanceCount > 0 ? 'text-amber-300' : 'text-slate-400';
 
-              <div className="space-y-3">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <CalendarClock className="w-3.5 h-3.5" />
-                    预约数
-                  </span>
-                  <span className="text-sky-300 font-medium">{card.reservedCount}</span>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between text-sm mb-1.5">
-                    <span className="text-slate-400 flex items-center gap-1.5">
-                      <TrendingUp className="w-3.5 h-3.5" />
-                      出租率
+            return (
+              <div
+                key={card.id}
+                className="p-4 rounded-xl bg-slate-800/40 border border-slate-700/40 hover:border-industrial-500/30 transition-colors"
+              >
+                <div className="flex items-start justify-between mb-3">
+                  <div>
+                    <h5 className="text-white font-medium">{card.name}</h5>
+                    <p className="text-xs text-slate-500">{card.category}</p>
+                  </div>
+                  {card.overdueCount > 0 && (
+                    <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-red-600/20 text-red-300 border border-red-500/30">
+                      {card.overdueCount}逾期
                     </span>
-                    <span className="text-industrial-300 font-medium">{card.utilRate}%</span>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-slate-400 flex items-center gap-1.5">
+                      <CalendarClock className="w-3.5 h-3.5" />
+                      预约数
+                    </span>
+                    <span className="text-sky-300 font-medium">{card.reservedCount}</span>
                   </div>
-                  <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-industrial-500 rounded-full transition-all"
-                      style={{ width: `${card.utilRate}%` }}
-                    />
+
+                  <div>
+                    <div className="flex items-center justify-between text-sm mb-1.5">
+                      <span className="text-slate-400 flex items-center gap-1.5">
+                        <TrendingUp className="w-3.5 h-3.5" />
+                        出租率
+                      </span>
+                      <span className="text-industrial-300 font-medium">{card.utilRate}%</span>
+                    </div>
+                    <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-industrial-500 rounded-full transition-all"
+                        style={{ width: `${card.utilRate}%` }}
+                      />
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1">
+                      {card.rentedCount} / {card.totalCount} 台在租
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-600 mt-1">
-                    {card.rentedCount} / {card.totalCount} 台在租
-                  </p>
-                </div>
 
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <CalendarClock className="w-3.5 h-3.5" />
-                    未来预约
-                  </span>
-                  <span className="text-sky-300 font-medium">{formatCurrency(card.reservedEstimate)}</span>
-                </div>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-slate-400 flex items-center gap-1.5">
+                      <CalendarClock className="w-3.5 h-3.5" />
+                      未来预约
+                    </span>
+                    <span className="text-sky-300 font-medium">{formatCurrency(card.reservedEstimate)}</span>
+                  </div>
 
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5" />
-                    进行中预计
-                  </span>
-                  <span className="text-amber-300 font-medium">{formatCurrency(card.inProgressEstimate)}</span>
-                </div>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-slate-400 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5" />
+                      进行中预计
+                    </span>
+                    <span className="text-amber-300 font-medium">{formatCurrency(card.inProgressEstimate)}</span>
+                  </div>
 
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <DollarSign className="w-3.5 h-3.5" />
-                    历史已收
-                  </span>
-                  <span className="text-emerald-300 font-medium">{formatCurrency(card.pastActualRevenue)}</span>
-                </div>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-slate-400 flex items-center gap-1.5">
+                      <DollarSign className="w-3.5 h-3.5" />
+                      历史已收
+                    </span>
+                    <span className="text-emerald-300 font-medium">{formatCurrency(card.pastActualRevenue)}</span>
+                  </div>
 
-                <div className="flex items-center gap-2 pt-2 border-t border-slate-700/50">
-                  <Link
-                    to="/schedule"
-                    className="flex-1 text-center text-xs py-1.5 rounded-md bg-industrial-600/15 text-industrial-300 hover:bg-industrial-600/25 transition-colors"
-                  >
-                    <Calendar className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5" />
-                    查看排期
-                  </Link>
                   <Link
                     to="/rental/list"
-                    className="flex-1 text-center text-xs py-1.5 rounded-md bg-slate-700/40 text-slate-300 hover:bg-slate-700/60 transition-colors"
+                    className="flex items-center justify-between text-sm hover:bg-slate-700/30 -mx-2 px-2 py-1 rounded-md transition-colors"
                   >
-                    <Package className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5" />
-                    查看订单
+                    <span className="text-slate-400 flex items-center gap-1.5">
+                      <TrendingUp className="w-3.5 h-3.5 text-industrial-400" />
+                      周转天数
+                    </span>
+                    <span className="text-industrial-300 font-medium">{card.avgTurnoverDays}天</span>
                   </Link>
+
+                  <Link
+                    to={`/schedule?model=${card.id}`}
+                    className="flex items-center justify-between text-sm hover:bg-slate-700/30 -mx-2 px-2 py-1 rounded-md transition-colors"
+                  >
+                    <span className="text-slate-400 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-slate-400" />
+                      空置台数
+                    </span>
+                    <span className={`font-medium ${idleColorClass}`}>
+                      {card.idleEquipmentCount}台 ({card.idleRate}%)
+                    </span>
+                  </Link>
+
+                  <Link
+                    to="/rental/list"
+                    className="flex items-center justify-between text-sm hover:bg-slate-700/30 -mx-2 px-2 py-1 rounded-md transition-colors"
+                  >
+                    <span className="text-slate-400 flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      逾期次数
+                    </span>
+                    <span className={`font-medium ${overdueColorClass}`}>{card.overdueCount}</span>
+                  </Link>
+
+                  <Link
+                    to="/equipment"
+                    className="flex items-center justify-between text-sm hover:bg-slate-700/30 -mx-2 px-2 py-1 rounded-md transition-colors"
+                  >
+                    <span className="text-slate-400 flex items-center gap-1.5">
+                      <Wrench className="w-3.5 h-3.5" />
+                      维修占用
+                    </span>
+                    <span className={`font-medium ${maintenanceColorClass}`}>{card.maintenanceCount}台</span>
+                  </Link>
+
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-700/50">
+                    <Link
+                      to="/schedule"
+                      className="flex-1 text-center text-xs py-1.5 rounded-md bg-industrial-600/15 text-industrial-300 hover:bg-industrial-600/25 transition-colors"
+                    >
+                      <Calendar className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5" />
+                      查看排期
+                    </Link>
+                    <Link
+                      to="/rental/list"
+                      className="flex-1 text-center text-xs py-1.5 rounded-md bg-slate-700/40 text-slate-300 hover:bg-slate-700/60 transition-colors"
+                    >
+                      <Package className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5" />
+                      查看订单
+                    </Link>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {opsModelCards.length === 0 && (

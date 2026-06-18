@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { useStore } from '@/store';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Modal } from '@/components/Modal';
-import { ChevronDown, ChevronRight, CalendarDays, DollarSign, ArrowDownToLine, ArrowUpFromLine, AlertTriangle, Eye, User, Wrench, Receipt, Clock } from 'lucide-react';
+import { ChevronDown, ChevronRight, CalendarDays, DollarSign, ArrowDownToLine, ArrowUpFromLine, AlertTriangle, Eye, User, Wrench, Receipt, Clock, Download } from 'lucide-react';
 import { formatCurrency, formatDateTime } from '@/utils/helpers';
 
 function getMonthKey(dateStr: string): string {
@@ -19,6 +19,7 @@ function isDateInMonth(dateStr: string, monthKey: string): boolean {
 }
 
 interface TenantReconRow {
+  key: string;
   tenantName: string;
   tenantPhone: string;
   orderIds: string[];
@@ -31,7 +32,7 @@ interface TenantReconRow {
 export function Reconciliation() {
   const { bills, orders, equipments, equipmentModels, activateReservations, markOverdueOrders } = useStore();
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonth());
-  const [expandedTenant, setExpandedTenant] = useState<string | null>(null);
+  const [expandedTenantKey, setExpandedTenantKey] = useState<string | null>(null);
   const [selectedBill, setSelectedBill] = useState<string | null>(null);
 
   useEffect(() => {
@@ -75,12 +76,17 @@ export function Reconciliation() {
       supplementSum += bill.supplementAmount;
     }
 
+    const refundedBills = bills.filter((b) => b.paymentStatus === 'refunded' && b.paidAt && isDateInMonth(b.paidAt, selectedMonth));
+    for (const bill of refundedBills) {
+      depositRefundSum += bill.depositRefund;
+    }
+
     const monthOrders = orders.filter((o) => isDateInMonth(o.startTime, selectedMonth));
     for (const order of monthOrders) {
       depositHeldSum += order.deposit;
     }
 
-    const unpaidBills = bills.filter((b) => b.paymentStatus !== 'paid' && isDateInMonth(b.createdAt, selectedMonth));
+    const unpaidBills = bills.filter((b) => b.paymentStatus === 'unpaid' && isDateInMonth(b.createdAt, selectedMonth));
     for (const bill of unpaidBills) {
       unpaidAmount += bill.totalAmount;
     }
@@ -103,7 +109,7 @@ export function Reconciliation() {
 
     const monthOrders = orders.filter((o) => isDateInMonth(o.startTime, selectedMonth));
     const monthPaidBills = bills.filter((b) => b.paymentStatus === 'paid' && b.paidAt && isDateInMonth(b.paidAt, selectedMonth));
-    const monthUnpaidBills = bills.filter((b) => b.paymentStatus !== 'paid' && isDateInMonth(b.createdAt, selectedMonth));
+    const monthUnpaidBills = bills.filter((b) => b.paymentStatus === 'unpaid' && isDateInMonth(b.createdAt, selectedMonth));
 
     const relevantOrderIds = new Set<string>();
     for (const order of monthOrders) relevantOrderIds.add(order.id);
@@ -117,6 +123,7 @@ export function Reconciliation() {
       const key = `${order.tenantName}||${order.tenantPhone}`;
       if (!tenantMap.has(key)) {
         tenantMap.set(key, {
+          key,
           tenantName: order.tenantName,
           tenantPhone: order.tenantPhone,
           orderIds: [],
@@ -175,6 +182,53 @@ export function Reconciliation() {
     return bills.filter((b) => row.billIds.includes(b.id));
   };
 
+  const handleExportCSV = () => {
+    const headers = ['月份', '租客姓名', '租客电话', '订单笔数', '账单笔数', '已付金额', '未付金额', '押金占用'];
+    const lines: string[] = [headers.join(',')];
+
+    let totalPaid = 0;
+    let totalUnpaid = 0;
+    let totalDeposit = 0;
+
+    for (const row of tenantRows) {
+      totalPaid += row.paidAmount;
+      totalUnpaid += row.unpaidAmount;
+      totalDeposit += row.depositHeld;
+      lines.push([
+        selectedMonth,
+        `"${row.tenantName}"`,
+        `"${row.tenantPhone}"`,
+        row.orderIds.length,
+        row.billIds.length,
+        row.paidAmount,
+        row.unpaidAmount,
+        row.depositHeld,
+      ].join(','));
+    }
+
+    lines.push([
+      selectedMonth,
+      '"合计"',
+      '""',
+      '',
+      '',
+      totalPaid,
+      totalUnpaid,
+      totalDeposit,
+    ].join(','));
+
+    const csvContent = '\uFEFF' + lines.join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `reconciliation-${selectedMonth}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6 animate-fade-in">
       <div className="card p-5">
@@ -198,6 +252,13 @@ export function Reconciliation() {
             onChange={(e) => setSelectedMonth(e.target.value)}
             className="input w-full sm:w-auto"
           />
+          <button
+            onClick={handleExportCSV}
+            className="btn-secondary text-sm flex items-center gap-1.5"
+          >
+            <Download className="w-4 h-4" />
+            导出对账CSV
+          </button>
         </div>
       </div>
 
@@ -377,13 +438,13 @@ export function Reconciliation() {
         ) : (
           <div className="divide-y divide-slate-700/40">
             {tenantRows.map((row) => {
-              const isExpanded = expandedTenant === row.tenantName;
+              const isExpanded = expandedTenantKey === row.key;
               const tenantOrders = getTenantOrders(row);
               const tenantBills = getTenantBills(row);
               return (
-                <div key={row.tenantName}>
+                <div key={row.key}>
                   <button
-                    onClick={() => setExpandedTenant(isExpanded ? null : row.tenantName)}
+                    onClick={() => setExpandedTenantKey(isExpanded ? null : row.key)}
                     className="w-full px-5 py-4 flex items-center gap-4 hover:bg-slate-800/30 transition-colors text-left"
                   >
                     <div className="flex-shrink-0">
